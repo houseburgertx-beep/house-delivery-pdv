@@ -1,10 +1,17 @@
 import type { Metadata } from "next";
+import { Poppins } from "next/font/google";
 import "./globals.css";
 
+const poppins = Poppins({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-poppins",
+});
+
 export const metadata: Metadata = {
-  title: "House Delivery & PDV — Canal Próprio Integrado à Takeat",
+  title: "House 190 Hamburgueria — Delivery & Painel PDV",
   description:
-    "Vitrine própria de delivery, painel de pedidos e PDV rápido integrados à API Takeat.",
+    "Cardápio digital próprio, painel de pedidos e PDV integrados à API Takeat.",
 };
 
 export default function RootLayout({
@@ -13,8 +20,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR">
-      <body className="antialiased bg-slate-50 text-slate-900">{children}</body>
+    <html lang="pt-BR" className={poppins.variable}>
+      <body className="font-sans antialiased bg-[#ffffff] text-[#222222]">
+        {children}
+      </body>
     </html>
   );
 }

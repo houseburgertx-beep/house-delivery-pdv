@@ -18,7 +18,10 @@ export async function GET(req: Request) {
     prisma.product.findMany({
       where: { storeId: store.id },
       orderBy: [{ categoryId: "asc" }, { sortOrder: "asc" }],
-      include: { category: { select: { name: true } } },
+      include: {
+        category: { select: { name: true } },
+        complementLinks: { select: { groupId: true } },
+      },
     }),
   ]);
 
@@ -36,6 +39,7 @@ const createProductSchema = z.object({
   takeatProductId: z.number().int().positive().nullable().optional(),
   externalCode: z.string().nullable().optional(),
   isAvailable: z.boolean().default(true),
+  complementGroupIds: z.array(z.string()).optional(),
 });
 
 export async function POST(req: Request) {
@@ -59,14 +63,26 @@ export async function POST(req: Request) {
     data: {
       storeId: store.id,
       categoryId: parsed.data.categoryId,
-      name: parsed.data.name,
-      description: parsed.data.description,
-      imageUrl: parsed.data.imageUrl,
+      name: parsed.data.name.trim(),
+      description: parsed.data.description.trim(),
+      imageUrl: parsed.data.imageUrl.trim(),
       priceCents: parsed.data.priceCents,
       promoPriceCents: parsed.data.promoPriceCents ?? null,
       takeatProductId: parsed.data.takeatProductId ?? null,
-      externalCode: parsed.data.externalCode || null,
+      externalCode: parsed.data.externalCode?.trim() || null,
       isAvailable: parsed.data.isAvailable,
+      complementLinks: parsed.data.complementGroupIds?.length
+        ? {
+            create: parsed.data.complementGroupIds.map((groupId, idx) => ({
+              groupId,
+              sortOrder: idx,
+            })),
+          }
+        : undefined,
+    },
+    include: {
+      category: { select: { name: true } },
+      complementLinks: { select: { groupId: true } },
     },
   });
 
@@ -75,12 +91,16 @@ export async function POST(req: Request) {
 
 const patchProductSchema = z.object({
   id: z.string().min(1),
+  categoryId: z.string().min(1).optional(),
   name: z.string().min(2).optional(),
+  description: z.string().optional(),
+  imageUrl: z.string().optional(),
   priceCents: z.number().int().min(0).optional(),
   promoPriceCents: z.number().int().min(0).nullable().optional(),
   isAvailable: z.boolean().optional(),
   takeatProductId: z.number().int().positive().nullable().optional(),
   externalCode: z.string().nullable().optional(),
+  complementGroupIds: z.array(z.string()).optional(),
 });
 
 export async function PATCH(req: Request) {
@@ -93,11 +113,41 @@ export async function PATCH(req: Request) {
     );
   }
 
-  const { id, ...data } = parsed.data;
+  const { id, complementGroupIds, ...data } = parsed.data;
+
+  if (complementGroupIds !== undefined) {
+    await prisma.productComplementGroup.deleteMany({
+      where: { productId: id },
+    });
+    if (complementGroupIds.length > 0) {
+      await prisma.productComplementGroup.createMany({
+        data: complementGroupIds.map((groupId, idx) => ({
+          productId: id,
+          groupId,
+          sortOrder: idx,
+        })),
+      });
+    }
+  }
+
   const updated = await prisma.product.update({
     where: { id },
     data,
+    include: {
+      category: { select: { name: true } },
+      complementLinks: { select: { groupId: true } },
+    },
   });
 
   return NextResponse.json(updated);
+}
+
+export async function DELETE(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const id = searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ error: "ID obrigatório." }, { status: 400 });
+  }
+  await prisma.product.delete({ where: { id } });
+  return NextResponse.json({ deleted: true });
 }

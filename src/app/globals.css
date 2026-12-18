@@ -1,17 +1,28 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --primary-color: #e81416;
+  --takeat-red: #c8131b;
+  --takeat-teal: #2ec9b7;
+  --takeat-green: #27a84c;
+  --takeat-orange: #ff7d24;
+  --takeat-surface: #f6f6f6;
+  --takeat-border: #ededed;
+  --takeat-text: #222222;
+  --takeat-text-secondary: #545454;
+  --takeat-text-muted: #7a7a7a;
+}
+
+@theme inline {
+  --font-sans: var(--font-poppins), "Poppins", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #ffffff;
+  color: #222222;
+  font-family: var(--font-poppins), "Poppins", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-/* Hide scrollbars cleanly for horizontal category strip */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

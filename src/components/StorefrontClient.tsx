@@ -6,19 +6,19 @@ import { useRouter } from "next/navigation";
 import {
   Search,
   ShoppingBag,
-  Clock,
   MapPin,
-  Info,
   X,
   Plus,
   Minus,
   Tag,
   Receipt,
   Check,
-  Store as StoreIcon,
+  Home,
+  Percent,
+  ArrowLeft,
+  MessageSquare,
   Bike,
   Package,
-  CreditCard,
   MessageCircle,
   Instagram,
   LayoutDashboard,
@@ -30,6 +30,7 @@ interface ComplementOption {
   id: string;
   name: string;
   description: string;
+  imageUrl?: string;
   priceCents: number;
   maxQuantity: number;
 }
@@ -138,15 +139,22 @@ interface CartItem {
 
 export function StorefrontClient({ store }: { store: StoreData }) {
   const router = useRouter();
+  const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [activeBottomTab, setActiveBottomTab] = useState<
+    "home" | "promos" | "discount" | "orders"
+  >("home");
   const [activeCategoryId, setActiveCategoryId] = useState(
     store.categories[0]?.id ?? ""
   );
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [showInfoModal, setShowInfoModal] = useState(false);
+  const [infoTab, setInfoTab] = useState<"sobre" | "horarios" | "taxas">("sobre");
+  const [showPromosModal, setShowPromosModal] = useState(false);
+  const [showCouponModal, setShowCouponModal] = useState(false);
   const [showOrdersModal, setShowOrdersModal] = useState(false);
-  const [showMobileCart, setShowMobileCart] = useState(false);
+  const [showCartDrawer, setShowCartDrawer] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
 
   // Product modal state
@@ -200,15 +208,16 @@ export function StorefrontClient({ store }: { store: StoreData }) {
   >([]);
   const [lookupSearched, setLookupSearched] = useState(false);
 
-  // Close modals on Escape
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setSelectedProduct(null);
         setShowInfoModal(false);
+        setShowPromosModal(false);
+        setShowCouponModal(false);
         setShowOrdersModal(false);
         setShowCheckout(false);
-        setShowMobileCart(false);
+        setShowCartDrawer(false);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -230,10 +239,14 @@ export function StorefrontClient({ store }: { store: StoreData }) {
       .filter((cat) => cat.products.length > 0);
   }, [search, store.categories]);
 
-  const totalSearchMatches = useMemo(
+  const promoProducts = useMemo(
     () =>
-      filteredCategories.reduce((acc, cat) => acc + cat.products.length, 0),
-    [filteredCategories]
+      store.categories
+        .flatMap((c) => c.products)
+        .filter(
+          (p) => p.promoPriceCents !== null && p.promoPriceCents < p.priceCents
+        ),
+    [store.categories]
   );
 
   const selectedZone = useMemo(
@@ -261,9 +274,7 @@ export function StorefrontClient({ store }: { store: StoreData }) {
   );
 
   const minOrderCents =
-    fulfillment === "delivery"
-      ? store.minOrderDelivery
-      : store.minOrderPickup;
+    fulfillment === "delivery" ? store.minOrderDelivery : store.minOrderPickup;
 
   const totalCartItems = useMemo(
     () => cart.reduce((sum, i) => sum + i.quantity, 0),
@@ -274,10 +285,13 @@ export function StorefrontClient({ store }: { store: StoreData }) {
     setSelectedProduct(product);
     setModalQty(1);
     setModalNotes("");
-    // Pre-select first option for required single-choice groups
     const initial: Record<string, number> = {};
     for (const link of product.complementLinks) {
-      if (link.group.minSelect === 1 && link.group.maxSelect === 1 && link.group.options[0]) {
+      if (
+        link.group.minSelect === 1 &&
+        link.group.maxSelect === 1 &&
+        link.group.options[0]
+      ) {
         initial[link.group.options[0].id] = 1;
       }
     }
@@ -306,8 +320,15 @@ export function StorefrontClient({ store }: { store: StoreData }) {
         0
       );
       const current = prev[option.id] ?? 0;
-      const nextQty = Math.max(0, Math.min(option.maxQuantity, current + delta));
-      if (delta > 0 && group.maxSelect > 0 && currentGroupTotal >= group.maxSelect) {
+      const nextQty = Math.max(
+        0,
+        Math.min(option.maxQuantity, current + delta)
+      );
+      if (
+        delta > 0 &&
+        group.maxSelect > 0 &&
+        currentGroupTotal >= group.maxSelect
+      ) {
         return prev;
       }
       const next = { ...prev };
@@ -392,8 +413,13 @@ export function StorefrontClient({ store }: { store: StoreData }) {
 
   async function applyCoupon(codeOverride?: string) {
     const code = (codeOverride ?? couponInput).trim().toUpperCase();
-    if (!code || cart.length === 0) return;
+    if (!code) return;
     setCouponMessage("");
+    if (cart.length === 0) {
+      setCouponInput(code);
+      setCouponMessage("Cupom salvo! Adicione itens na sacola para aplicar.");
+      return;
+    }
     try {
       const res = await fetch("/api/orders/quote", {
         method: "POST",
@@ -443,7 +469,10 @@ export function StorefrontClient({ store }: { store: StoreData }) {
       setCheckoutError("Preencha seu nome e telefone com DDD.");
       return;
     }
-    if (fulfillment === "delivery" && (!street.trim() || !number.trim() || !selectedZone)) {
+    if (
+      fulfillment === "delivery" &&
+      (!street.trim() || !number.trim() || !selectedZone)
+    ) {
       setCheckoutError("Preencha o bairro, rua e número para entrega.");
       return;
     }
@@ -540,15 +569,14 @@ export function StorefrontClient({ store }: { store: StoreData }) {
     }
   }
 
-  const renderCartSummary = () => (
-    <div className="flex flex-col h-full">
-      <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+  const renderCartContent = () => (
+    <div className="flex flex-col">
+      <div className="flex items-center justify-between pb-3 border-b border-[#ededed]">
         <div className="flex items-center gap-2">
-          <ShoppingBag className="w-5 h-5 text-red-600" />
-          <h2 className="font-bold text-slate-900">Sua sacola</h2>
-          <span className="text-xs font-semibold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
-            {totalCartItems}
-          </span>
+          <ShoppingBag className="w-5 h-5 text-[#E81416]" />
+          <h3 className="font-semibold text-[15px] text-[#222222]">
+            Sua sacola ({totalCartItems})
+          </h3>
         </div>
         {cart.length > 0 && (
           <button
@@ -557,7 +585,7 @@ export function StorefrontClient({ store }: { store: StoreData }) {
               setAppliedCoupon(null);
               setDiscountCents(0);
             }}
-            className="text-xs text-slate-400 hover:text-red-600 inline-flex items-center gap-1"
+            className="text-xs text-[#7a7a7a] hover:text-[#E81416] inline-flex items-center gap-1"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Limpar
@@ -565,16 +593,15 @@ export function StorefrontClient({ store }: { store: StoreData }) {
         )}
       </div>
 
-      {/* Fulfillment Toggle */}
-      <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl my-3">
+      {/* Delivery / Pickup Toggle */}
+      <div className="grid grid-cols-2 gap-1 bg-[#f6f6f6] p-1 rounded-xl my-3">
         <button
           type="button"
           onClick={() => setFulfillment("delivery")}
-          disabled={!store.deliveryEnabled}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition ${
             fulfillment === "delivery"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500 hover:text-slate-700"
+              ? "bg-white text-[#222222] shadow-xs"
+              : "text-[#7a7a7a]"
           }`}
         >
           <Bike className="w-4 h-4" />
@@ -583,11 +610,10 @@ export function StorefrontClient({ store }: { store: StoreData }) {
         <button
           type="button"
           onClick={() => setFulfillment("pickup")}
-          disabled={!store.pickupEnabled}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition ${
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition ${
             fulfillment === "pickup"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500 hover:text-slate-700"
+              ? "bg-white text-[#222222] shadow-xs"
+              : "text-[#7a7a7a]"
           }`}
         >
           <Package className="w-4 h-4" />
@@ -596,26 +622,22 @@ export function StorefrontClient({ store }: { store: StoreData }) {
       </div>
 
       {cart.length === 0 ? (
-        <div className="py-10 text-center text-slate-400">
-          <ShoppingBag className="w-10 h-10 mx-auto mb-2 opacity-30" />
-          <p className="text-sm font-medium text-slate-500">
-            Sua sacola está vazia
-          </p>
-          <p className="text-xs mt-1">
-            Escolha seus itens no cardápio ao lado.
-          </p>
+        <div className="py-10 text-center text-[#7a7a7a]">
+          <ShoppingBag className="w-9 h-9 mx-auto mb-2 opacity-30" />
+          <p className="text-sm font-medium text-[#545454]">Sacola vazia</p>
+          <p className="text-xs mt-1">Escolha os itens no cardápio.</p>
         </div>
       ) : (
         <>
-          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-1">
+          <div className="divide-y divide-[#ededed] max-h-64 overflow-y-auto pr-1">
             {cart.map((item) => (
               <div key={item.cartId} className="py-3 flex justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">
+                  <p className="text-sm font-semibold text-[#222222] truncate">
                     {item.product.name}
                   </p>
                   {item.selectedComplements.length > 0 && (
-                    <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">
+                    <p className="text-xs text-[#545454] mt-0.5 line-clamp-2">
                       {item.selectedComplements
                         .map((c) =>
                           c.quantity > 1 ? `${c.quantity}x ${c.name}` : c.name
@@ -624,29 +646,27 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                     </p>
                   )}
                   {item.notes && (
-                    <p className="text-[11px] text-amber-700 mt-0.5">
+                    <p className="text-[11px] text-[#ff7d24] mt-0.5">
                       Obs: {item.notes}
                     </p>
                   )}
-                  <p className="text-xs font-bold text-slate-700 mt-1">
+                  <p className="text-xs font-semibold text-[#222222] mt-1">
                     {formatBRL(item.unitPriceCents * item.quantity)}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0 self-start">
                   <button
                     onClick={() => updateCartQty(item.cartId, -1)}
-                    className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100"
-                    aria-label="Diminuir quantidade"
+                    className="w-7 h-7 rounded-lg border border-[#E81416] flex items-center justify-center text-[#E81416]"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <span className="text-xs font-bold w-5 text-center">
+                  <span className="text-xs font-semibold w-5 text-center">
                     {item.quantity}
                   </span>
                   <button
                     onClick={() => updateCartQty(item.cartId, 1)}
-                    className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100"
-                    aria-label="Aumentar quantidade"
+                    className="w-7 h-7 rounded-lg border border-[#E81416] flex items-center justify-center text-[#E81416]"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -655,66 +675,34 @@ export function StorefrontClient({ store }: { store: StoreData }) {
             ))}
           </div>
 
-          {/* Coupon Input */}
-          <div className="mt-3 pt-3 border-t border-slate-100">
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={couponInput}
-                onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                placeholder="Cupom (ex: HOUSE10)"
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium uppercase focus:outline-none focus:border-red-500"
-              />
-              <button
-                type="button"
-                onClick={() => applyCoupon()}
-                className="rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
-              >
-                Aplicar
-              </button>
-            </div>
-            {couponMessage && (
-              <p
-                className={`text-xs mt-1.5 font-medium ${
-                  appliedCoupon ? "text-emerald-600" : "text-red-600"
-                }`}
-              >
-                {couponMessage}
-              </p>
-            )}
-          </div>
-
           {/* Totals */}
-          <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
-            <div className="flex justify-between text-slate-600">
+          <div className="mt-3 pt-3 border-t border-[#ededed] space-y-1.5 text-xs">
+            <div className="flex justify-between text-[#545454]">
               <span>Subtotal</span>
               <span>{formatBRL(subtotalCents)}</span>
             </div>
             {fulfillment === "delivery" && (
-              <div className="flex justify-between text-slate-600">
-                <span>
-                  Entrega ({selectedZone?.neighborhood || "selecione bairro"})
-                </span>
+              <div className="flex justify-between text-[#545454]">
+                <span>Entrega ({selectedZone?.neighborhood || "Bairro"})</span>
                 <span>{formatBRL(deliveryFeeCents)}</span>
               </div>
             )}
             {discountCents > 0 && (
-              <div className="flex justify-between text-emerald-700 font-semibold">
+              <div className="flex justify-between text-[#27a84c] font-semibold">
                 <span>Desconto {appliedCoupon ? `(${appliedCoupon})` : ""}</span>
                 <span>- {formatBRL(discountCents)}</span>
               </div>
             )}
-            <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5">
+            <div className="flex justify-between text-[15px] font-bold text-[#222222] pt-1.5">
               <span>Total</span>
               <span>{formatBRL(totalCents)}</span>
             </div>
           </div>
 
           {subtotalCents < minOrderCents && (
-            <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
-              Faltam{" "}
-              <strong>{formatBRL(minOrderCents - subtotalCents)}</strong> para
-              atingir o pedido mínimo ({formatBRL(minOrderCents)}).
+            <p className="mt-2.5 text-xs text-[#E81416] bg-red-50 border border-red-100 rounded-xl p-2.5">
+              Faltam <strong>{formatBRL(minOrderCents - subtotalCents)}</strong>{" "}
+              para o pedido mínimo ({formatBRL(minOrderCents)}).
             </p>
           )}
 
@@ -722,14 +710,14 @@ export function StorefrontClient({ store }: { store: StoreData }) {
             type="button"
             disabled={!store.isOpen || subtotalCents < minOrderCents}
             onClick={() => {
-              setShowMobileCart(false);
+              setShowCartDrawer(false);
               setShowCheckout(true);
             }}
-            className="mt-4 w-full rounded-xl bg-red-600 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition shadow-sm"
+            className="mt-4 w-full h-[48px] rounded-lg bg-[#E81416] hover:bg-[#c8131b] disabled:bg-[#c6c6c6] text-white text-sm font-semibold transition"
           >
             {store.isOpen
-              ? `Continuar para entrega · ${formatBRL(totalCents)}`
-              : "Loja fechada no momento"}
+              ? `Continuar · ${formatBRL(totalCents)}`
+              : "Estamos fechados"}
           </button>
         </>
       )}
@@ -737,210 +725,205 @@ export function StorefrontClient({ store }: { store: StoreData }) {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24 lg:pb-12">
-      {/* Cover */}
-      <div className="relative h-44 sm:h-56 w-full bg-slate-900 overflow-hidden">
+    <div className="min-h-screen bg-[#ffffff] pb-[84px]">
+      {/* Exact Takeat 180px Cover Banner */}
+      <div className="relative w-full h-[180px] bg-[#222222] overflow-hidden">
         {store.coverUrl && (
           <img
             src={store.coverUrl}
             alt={store.name}
-            className="w-full h-full object-cover opacity-80"
+            className="w-full h-full object-cover"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/30" />
+        <div className="absolute inset-0 bg-black/20" />
 
-        {/* Top utility bar */}
-        <div className="absolute top-4 left-0 right-0 max-w-7xl mx-auto px-4 flex items-center justify-between">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-black/50 backdrop-blur px-3 py-1 text-xs font-semibold text-white">
-            <StoreIcon className="w-3.5 h-3.5 text-red-400" />
-            {store.brandName} · Canal Próprio
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowOrdersModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-white shadow-sm"
-            >
-              <Receipt className="w-3.5 h-3.5 text-red-600" />
-              Meus pedidos
-            </button>
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1.5 rounded-full bg-slate-900/90 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-900 shadow-sm"
-            >
-              <LayoutDashboard className="w-3.5 h-3.5 text-teal-400" />
-              Painel / PDV
-            </Link>
-          </div>
-        </div>
+        {/* Top-left subtle link to Painel/PDV */}
+        <Link
+          href="/delivery/orders"
+          className="absolute top-[20px] left-[20px] inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-3 py-2 text-xs font-semibold text-[#222222] shadow-sm hover:bg-white"
+        >
+          <LayoutDashboard className="w-4 h-4 text-[#E81416]" />
+          Painel / PDV
+        </Link>
+
+        {/* Exact Takeat 48x48 White Rounded Search Button */}
+        <button
+          type="button"
+          onClick={() => setSearchOpen((v) => !v)}
+          aria-label="Buscar no cardápio"
+          className="absolute top-[20px] right-[20px] w-[48px] h-[48px] rounded-[10px] bg-white border border-[#ededed] shadow-sm flex items-center justify-center text-[#545454] hover:text-[#222222]"
+        >
+          <Search className="w-[22px] h-[22px]" />
+        </button>
       </div>
 
-      {/* Store Header Card */}
-      <div className="max-w-7xl mx-auto px-4 -mt-12 relative z-10">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
+      {/* Overlapping Rounded White Header Sheet (exact Takeat geometry) */}
+      <div className="relative z-10 -mt-[24px] bg-white rounded-t-[24px] border-b border-[#ededed]">
+        <div className="max-w-7xl mx-auto px-[20px] pt-4 pb-5">
+          {/* Circular 84x84 Logo overlapping cover */}
+          <div className="-mt-[62px] mb-3 flex items-end justify-between">
+            <div className="w-[84px] h-[84px] rounded-full bg-white p-[3px] shadow-md overflow-hidden">
               {store.logoUrl ? (
                 <img
                   src={store.logoUrl}
                   alt={store.name}
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-white shadow-md shrink-0"
+                  className="w-full h-full rounded-full object-cover"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-2xl bg-red-600 text-white font-black text-xl flex items-center justify-center">
+                <div className="w-full h-full rounded-full bg-[#E81416] text-white font-bold text-2xl flex items-center justify-center">
                   H
                 </div>
               )}
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-                    {store.name}
-                  </h1>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                      store.isOpen
-                        ? "bg-emerald-100 text-emerald-700"
-                        : "bg-red-100 text-red-700"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        store.isOpen ? "bg-emerald-500" : "bg-red-500"
-                      }`}
-                    />
-                    {store.isOpen ? "Aberto agora" : "Fechado"}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-1.5">
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    {store.prepTimeMin}–{store.prepTimeMax} min
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    {store.city}/{store.state}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <CreditCard className="w-3.5 h-3.5 text-slate-400" />
-                    Pagamento na entrega
-                  </span>
-                  <span>
-                    Mínimo delivery:{" "}
-                    <strong className="text-slate-700">
-                      {formatBRL(store.minOrderDelivery)}
-                    </strong>
-                  </span>
-                </div>
-              </div>
             </div>
+          </div>
+
+          {/* Store Title */}
+          <h1 className="text-[20px] leading-[26px] font-bold text-[#222222]">
+            {store.name}
+          </h1>
+
+          {/* Status + Minimum + Informações Row */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px]">
+            <span
+              className={`inline-flex items-center gap-1.5 font-semibold ${
+                store.isOpen ? "text-[#27a84c]" : "text-[#E81416]"
+              }`}
+            >
+              <span
+                className={`w-[8px] h-[8px] rounded-full ${
+                  store.isOpen ? "bg-[#27a84c]" : "bg-[#E81416]"
+                }`}
+              />
+              {store.isOpen ? "Estamos abertos" : "Estamos fechados"}
+            </span>
+
+            <span className="text-[#7a7a7a]">
+              Mínimo: {formatBRL(store.minOrderDelivery)}
+            </span>
 
             <button
+              type="button"
               onClick={() => setShowInfoModal(true)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 shrink-0"
+              className="font-semibold text-[#222222] underline underline-offset-2 hover:text-[#E81416]"
             >
-              <Info className="w-4 h-4 text-red-600" />
-              Informações, horários e taxas
+              Informações
             </button>
           </div>
 
-          {/* Active Coupons Banner */}
-          {store.coupons.length > 0 && (
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-2 overflow-x-auto no-scrollbar">
-              <span className="inline-flex items-center gap-1 text-xs font-bold text-red-600 shrink-0">
-                <Tag className="w-3.5 h-3.5" />
-                Cupons:
-              </span>
-              {store.coupons.map((c) => (
+          {/* Location Row */}
+          <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-[#545454]">
+            <MapPin className="w-4 h-4 text-[#222222] shrink-0" />
+            <span className="uppercase">
+              {store.city} - {store.state}
+            </span>
+          </div>
+
+          {/* Expandable Search Input */}
+          {searchOpen && (
+            <div className="mt-4 relative">
+              <Search className="w-4 h-4 text-[#7a7a7a] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                autoFocus
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar produto no cardápio..."
+                className="w-full rounded-xl border border-[#c6c6c6] bg-[#f6f6f6] focus:bg-white pl-10 pr-9 py-2.5 text-sm text-[#222222] focus:outline-none focus:border-[#E81416]"
+              />
+              {search && (
                 <button
-                  key={c.id}
-                  onClick={() => {
-                    setCouponInput(c.code);
-                    if (cart.length > 0) applyCoupon(c.code);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-50 border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 shrink-0"
+                  onClick={() => setSearch("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7a7a7a]"
                 >
-                  <span className="font-mono font-bold">{c.code}</span>
-                  <span className="text-red-500">
-                    {c.type === "PERCENT"
-                      ? `${c.value}% OFF`
-                      : c.type === "FIXED"
-                      ? `${formatBRL(c.value)} OFF`
-                      : "Frete Grátis"}
-                  </span>
+                  <X className="w-4 h-4" />
                 </button>
-              ))}
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Sticky Category Strip & Search */}
-      <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 mt-5">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-1">
-            {store.categories.map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => scrollToCategory(cat.id)}
-                className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition border ${
-                  activeCategoryId === cat.id
-                    ? "bg-red-600 text-white border-red-600 shadow-sm"
-                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                {cat.imageUrl && (
-                  <img
-                    src={cat.imageUrl}
-                    alt=""
-                    className="w-5 h-5 rounded-full object-cover"
-                  />
-                )}
-                {cat.name}
-              </button>
-            ))}
-          </div>
-
-          <div className="relative sm:w-72 shrink-0">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar burger, combo, bebida..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-8 py-2 text-xs font-medium focus:bg-white focus:outline-none focus:border-red-500"
-            />
-            {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                aria-label="Limpar busca"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Main Desktop 2-Column Content */}
-      <main className="max-w-7xl mx-auto px-4 mt-6 grid lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Product Catalog */}
-        <div className="lg:col-span-8 space-y-8">
-          {search && (
-            <p className="text-xs font-medium text-slate-500">
-              {totalSearchMatches} resultado(s) para &ldquo;{search}&rdquo;
-            </p>
+      {/* Main Content Area (Takeat Categories + Product Card-Rows + Desktop Cart Sidebar) */}
+      <div className="max-w-7xl mx-auto px-[20px] pt-5 grid lg:grid-cols-12 gap-8 items-start">
+        <div className="lg:col-span-8 space-y-6">
+          {/* Horizontal Circular Categories Strip (exact Takeat style) */}
+          {store.categories.length > 0 && (
+            <div className="sticky top-0 z-20 bg-white/95 backdrop-blur py-2 -mx-[20px] px-[20px] border-b border-[#ededed]">
+              <h2 className="text-[16px] font-bold text-[#222222] mb-2.5">
+                Categorias
+              </h2>
+              <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pb-1">
+                {store.categories.map((cat) => {
+                  const isActive = activeCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => scrollToCategory(cat.id)}
+                      className="flex flex-col items-center w-[80px] shrink-0 group"
+                    >
+                      <div
+                        className={`w-[55px] h-[55px] rounded-full overflow-hidden border-2 transition bg-[#f6f6f6] flex items-center justify-center ${
+                          isActive
+                            ? "border-[#E81416]"
+                            : "border-transparent group-hover:border-[#c6c6c6]"
+                        }`}
+                      >
+                        {cat.imageUrl ? (
+                          <img
+                            src={cat.imageUrl}
+                            alt={cat.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-sm font-bold text-[#7a7a7a]">
+                            {cat.name.slice(0, 2).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`mt-1.5 text-[12px] leading-[16px] font-medium text-center w-full truncate ${
+                          isActive ? "text-[#E81416] font-semibold" : "text-[#222222]"
+                        }`}
+                      >
+                        {cat.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
 
-          {filteredCategories.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
-              <p className="text-slate-600 font-semibold">
-                Nenhum item encontrado para &ldquo;{search}&rdquo;.
+          {/* Empty State when user hasn't added products yet */}
+          {store.categories.length === 0 ? (
+            <div className="rounded-[12px] border border-[#ededed] bg-[#f6f6f6] p-10 text-center space-y-3">
+              <p className="text-[16px] font-bold text-[#222222]">
+                Cardápio zerado — pronto para você cadastrar seus produtos
+              </p>
+              <p className="text-sm text-[#545454] max-w-md mx-auto">
+                Acesse o Painel → <strong>Cardápio</strong> para criar suas
+                categorias, produtos, fotos, preços e complementos. Tudo o que
+                você cadastrar aparece automaticamente aqui na vitrine.
+              </p>
+              <Link
+                href="/delivery/orders?tab=menu"
+                className="inline-flex items-center gap-2 rounded-lg bg-[#E81416] hover:bg-[#c8131b] text-white px-5 py-3 text-sm font-semibold"
+              >
+                <LayoutDashboard className="w-4 h-4" />
+                Abrir Painel e Cadastrar Produtos
+              </Link>
+            </div>
+          ) : filteredCategories.length === 0 ? (
+            <div className="rounded-[12px] border border-[#ededed] p-10 text-center">
+              <p className="text-sm font-semibold text-[#545454]">
+                Nenhum produto encontrado para &ldquo;{search}&rdquo;.
               </p>
               <button
                 onClick={() => setSearch("")}
-                className="mt-3 text-xs font-bold text-red-600 hover:underline"
+                className="mt-2 text-xs font-semibold text-[#E81416] hover:underline"
               >
-                Ver todo o cardápio
+                Limpar busca
               </button>
             </div>
           ) : (
@@ -948,15 +931,12 @@ export function StorefrontClient({ store }: { store: StoreData }) {
               <section
                 key={cat.id}
                 id={`cat-${cat.id}`}
-                className="scroll-mt-24"
+                className="scroll-mt-32 space-y-3"
               >
-                <h2 className="text-lg font-extrabold text-slate-900 mb-3 flex items-center gap-2">
+                <h2 className="text-[18px] leading-[24px] font-bold text-[#222222]">
                   {cat.name}
-                  <span className="text-xs font-semibold text-slate-400">
-                    ({cat.products.length})
-                  </span>
                 </h2>
-                <div className="grid sm:grid-cols-2 gap-3.5">
+                <div className="grid sm:grid-cols-2 gap-3">
                   {cat.products.map((product) => {
                     const hasPromo =
                       product.promoPriceCents !== null &&
@@ -966,42 +946,40 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                         key={product.id}
                         type="button"
                         onClick={() => openProductModal(product)}
-                        className="group text-left bg-white rounded-2xl border border-slate-200 p-4 hover:border-red-300 hover:shadow-md transition flex justify-between gap-3"
+                        className="w-full min-h-[118px] rounded-[12px] border border-[#ededed] bg-white p-[8px] hover:border-[#c6c6c6] hover:shadow-xs transition text-left flex items-center justify-between gap-[12px]"
                       >
-                        <div className="flex flex-col justify-between min-w-0">
-                          <div>
-                            <h3 className="font-bold text-slate-900 group-hover:text-red-600 transition line-clamp-1">
+                        <div className="flex-1 h-[100px] flex flex-col justify-between min-w-0 pl-1">
+                          <div className="flex flex-col gap-1">
+                            <h3 className="text-[14px] leading-[20px] font-semibold text-[#222222] line-clamp-1">
                               {product.name}
                             </h3>
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                            <p className="text-[13px] leading-[18px] text-[#545454] line-clamp-2">
                               {product.description}
                             </p>
                           </div>
-                          <div className="mt-3 flex items-baseline gap-2">
-                            <span className="text-sm font-extrabold text-slate-900">
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-[14px] leading-[20px] font-semibold text-[#222222]">
                               {formatBRL(
                                 product.promoPriceCents ?? product.priceCents
                               )}
                             </span>
                             {hasPromo && (
-                              <span className="text-xs text-slate-400 line-through">
+                              <span className="text-[12px] text-[#7a7a7a] line-through">
                                 {formatBRL(product.priceCents)}
                               </span>
                             )}
                           </div>
                         </div>
-                        {product.imageUrl && (
-                          <div className="relative w-24 h-24 rounded-xl overflow-hidden bg-slate-100 shrink-0">
-                            <img
-                              src={product.imageUrl}
-                              alt={product.name}
-                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                            />
-                            {hasPromo && (
-                              <span className="absolute top-1 left-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                PROMO
-                              </span>
-                            )}
+
+                        {product.imageUrl ? (
+                          <img
+                            src={product.imageUrl}
+                            alt={product.name}
+                            className="w-[100px] h-[100px] rounded-[8px] object-cover shrink-0 bg-[#f6f6f6]"
+                          />
+                        ) : (
+                          <div className="w-[100px] h-[100px] rounded-[8px] bg-[#f6f6f6] flex items-center justify-center text-xs font-semibold text-[#7a7a7a] shrink-0">
+                            Sem foto
                           </div>
                         )}
                       </button>
@@ -1013,253 +991,330 @@ export function StorefrontClient({ store }: { store: StoreData }) {
           )}
         </div>
 
-        {/* Right: Sticky Desktop Cart Sidebar */}
-        <aside className="hidden lg:block lg:col-span-4 sticky top-20">
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-            {renderCartSummary()}
+        {/* Desktop Sticky Cart Sidebar */}
+        <aside className="hidden lg:block lg:col-span-4 sticky top-6">
+          <div className="rounded-[12px] border border-[#ededed] bg-white p-5 shadow-xs">
+            {renderCartContent()}
           </div>
         </aside>
-      </main>
+      </div>
 
-      {/* Mobile Floating Cart Bar */}
+      {/* Mobile Floating Cart Bar above Takeat Bottom Nav */}
       {totalCartItems > 0 && (
-        <div className="lg:hidden fixed bottom-4 left-4 right-4 z-30">
+        <div className="lg:hidden fixed bottom-[72px] left-4 right-4 z-30">
           <button
-            onClick={() => setShowMobileCart(true)}
-            className="w-full rounded-2xl bg-red-600 text-white px-5 py-3.5 shadow-xl flex items-center justify-between font-bold"
+            type="button"
+            onClick={() => setShowCartDrawer(true)}
+            className="w-full h-[48px] rounded-lg bg-[#E81416] text-white px-4 shadow-lg flex items-center justify-between text-sm font-semibold"
           >
-            <span className="inline-flex items-center gap-2 text-sm">
-              <ShoppingBag className="w-5 h-5" />
+            <span className="inline-flex items-center gap-2">
+              <ShoppingBag className="w-4 h-4" />
               Ver sacola ({totalCartItems})
             </span>
-            <span className="text-sm">{formatBRL(totalCents)}</span>
+            <span>{formatBRL(totalCents)}</span>
           </button>
         </div>
       )}
 
+      {/* Exact Takeat Fixed 64px Bottom Navigation Bar */}
+      <nav className="fixed bottom-0 left-0 right-0 z-30 h-[64px] bg-white border-t border-[#ededed] flex items-center justify-evenly">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveBottomTab("home");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium ${
+            activeBottomTab === "home" ? "text-[#E81416]" : "text-[#545454]"
+          }`}
+        >
+          <Home className="w-[22px] h-[22px]" />
+          <span>Início</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveBottomTab("promos");
+            setShowPromosModal(true);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium ${
+            activeBottomTab === "promos" ? "text-[#E81416]" : "text-[#545454]"
+          }`}
+        >
+          <Percent className="w-[22px] h-[22px]" />
+          <span>Promoções</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveBottomTab("discount");
+            setShowCouponModal(true);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium ${
+            activeBottomTab === "discount" ? "text-[#E81416]" : "text-[#545454]"
+          }`}
+        >
+          <Tag className="w-[22px] h-[22px]" />
+          <span>Desconto</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveBottomTab("orders");
+            setShowOrdersModal(true);
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium ${
+            activeBottomTab === "orders" ? "text-[#E81416]" : "text-[#545454]"
+          }`}
+        >
+          <Receipt className="w-[22px] h-[22px]" />
+          <span>Pedidos</span>
+        </button>
+      </nav>
+
       {/* Mobile Cart Sheet */}
-      {showMobileCart && (
+      {showCartDrawer && (
         <div className="lg:hidden fixed inset-0 z-50 bg-black/50 flex items-end">
-          <div className="bg-white w-full rounded-t-3xl p-5 max-h-[85vh] overflow-y-auto">
-            <div className="flex justify-end mb-2">
+          <div className="bg-white w-full rounded-t-[24px] p-5 max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-end mb-1">
               <button
-                onClick={() => setShowMobileCart(false)}
-                className="p-1.5 rounded-full bg-slate-100 text-slate-600"
-                aria-label="Fechar sacola"
+                onClick={() => setShowCartDrawer(false)}
+                className="p-1.5 rounded-full bg-[#f6f6f6] text-[#545454]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            {renderCartSummary()}
+            {renderCartContent()}
           </div>
         </div>
       )}
 
-      {/* Product Customization Modal */}
+      {/* Exact Takeat Product Detail Modal */}
       {selectedProduct && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full sm:max-w-xl h-full sm:h-auto sm:max-h-[90vh] sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl">
-            <div className="relative h-48 sm:h-56 bg-slate-100 shrink-0">
-              {selectedProduct.imageUrl && (
-                <img
-                  src={selectedProduct.imageUrl}
-                  alt={selectedProduct.name}
-                  className="w-full h-full object-cover"
-                />
-              )}
-              <button
-                onClick={() => setSelectedProduct(null)}
-                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/95 text-slate-800 flex items-center justify-center shadow hover:bg-white"
-                aria-label="Fechar"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center sm:p-4">
+          <div className="bg-white w-full sm:max-w-[540px] h-full sm:h-[92vh] sm:rounded-[24px] overflow-hidden flex flex-col shadow-2xl relative">
+            <div className="flex-1 overflow-y-auto">
+              {/* Hero Image 330px + Floating Back Button */}
+              <div className="relative w-full h-[290px] sm:h-[310px] bg-[#f6f6f6]">
+                {selectedProduct.imageUrl ? (
+                  <img
+                    src={selectedProduct.imageUrl}
+                    alt={selectedProduct.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[#7a7a7a] text-sm">
+                    Sem imagem
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedProduct(null)}
+                  className="absolute top-[12px] left-[12px] w-[42px] h-[42px] rounded-lg bg-white border border-[#ededed] shadow flex items-center justify-center text-[#E81416]"
+                  aria-label="Voltar"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+              </div>
 
-            <div className="p-5 overflow-y-auto flex-1 space-y-5">
-              <div>
-                <h2 className="text-xl font-extrabold text-slate-900">
-                  {selectedProduct.name}
-                </h2>
-                <p className="text-sm text-slate-500 mt-1">
-                  {selectedProduct.description}
-                </p>
-                <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-lg font-extrabold text-red-600">
+              {/* Overlapping White Content Sheet (-mt-12 rounded-t-[24px]) */}
+              <div className="relative -mt-[40px] bg-white rounded-t-[24px] px-4 pt-5 pb-6 space-y-4">
+                <div className="space-y-1">
+                  <h2 className="text-[18px] font-semibold text-[#222222]">
+                    {selectedProduct.name}
+                  </h2>
+                  {selectedProduct.description && (
+                    <p className="text-[14px] text-[#545454] whitespace-pre-line">
+                      {selectedProduct.description}
+                    </p>
+                  )}
+                  <p className="text-[16px] font-semibold text-[#222222] pt-1">
                     {formatBRL(
                       selectedProduct.promoPriceCents ??
                         selectedProduct.priceCents
                     )}
-                  </span>
-                  {selectedProduct.promoPriceCents !== null &&
-                    selectedProduct.promoPriceCents <
-                      selectedProduct.priceCents && (
-                      <span className="text-xs text-slate-400 line-through">
-                        {formatBRL(selectedProduct.priceCents)}
-                      </span>
-                    )}
+                  </p>
                 </div>
-              </div>
 
-              {/* Complement Groups */}
-              {selectedProduct.complementLinks.map(({ group }) => {
-                const isSingleRadio =
-                  group.minSelect === 1 && group.maxSelect === 1;
-                const groupSelectedCount = group.options.reduce(
-                  (acc, o) => acc + (modalSelections[o.id] ?? 0),
-                  0
-                );
-                return (
-                  <div
-                    key={group.id}
-                    className="rounded-2xl border border-slate-200 overflow-hidden"
-                  >
-                    <div className="bg-slate-50 px-4 py-3 flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-bold text-slate-900">
-                          {group.name}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          {group.description ||
-                            (isSingleRadio
+                {/* Complement Groups (exact Takeat #f6f6f6 header + #E81416 pill) */}
+                {selectedProduct.complementLinks.map(({ group }) => {
+                  const isSingleRadio =
+                    group.minSelect === 1 && group.maxSelect === 1;
+                  const groupSelected = group.options.reduce(
+                    (acc, o) => acc + (modalSelections[o.id] ?? 0),
+                    0
+                  );
+                  return (
+                    <div key={group.id}>
+                      <div className="bg-[#f6f6f6] rounded-xl px-4 py-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-[14px] font-semibold text-[#222222]">
+                            {group.name}
+                          </h3>
+                          <p className="text-[13px] text-[#545454]">
+                            {isSingleRadio
                               ? "Escolha 1 opção"
-                              : `Escolha até ${group.maxSelect}`)}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                          group.minSelect > 0
-                            ? groupSelectedCount >= group.minSelect
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-red-100 text-red-700"
-                            : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {group.minSelect > 0
-                          ? groupSelectedCount >= group.minSelect
-                            ? "OK"
-                            : "Obrigatório"
-                          : "Opcional"}
-                      </span>
-                    </div>
-
-                    <div className="divide-y divide-slate-100">
-                      {group.options.map((opt) => {
-                        const qty = modalSelections[opt.id] ?? 0;
-                        if (isSingleRadio) {
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => toggleRadioOption(group, opt.id)}
-                              className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-50"
-                            >
-                              <div>
-                                <p className="text-sm font-medium text-slate-800">
-                                  {opt.name}
-                                </p>
-                                {opt.priceCents > 0 && (
-                                  <p className="text-xs font-semibold text-red-600">
-                                    + {formatBRL(opt.priceCents)}
-                                  </p>
-                                )}
-                              </div>
-                              <span
-                                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                                  qty > 0
-                                    ? "border-red-600 bg-red-600 text-white"
-                                    : "border-slate-300"
-                                }`}
-                              >
-                                {qty > 0 && <Check className="w-3 h-3" />}
-                              </span>
-                            </button>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={opt.id}
-                            className="px-4 py-3 flex items-center justify-between gap-3"
+                              : `Escolha até ${group.maxSelect} opções`}
+                          </p>
+                        </div>
+                        {group.minSelect > 0 && (
+                          <span
+                            className={`px-3.5 py-1.5 rounded-full text-[12px] font-bold text-white ${
+                              groupSelected >= group.minSelect
+                                ? "bg-[#27a84c]"
+                                : "bg-[#E81416]"
+                            }`}
                           >
-                            <div>
-                              <p className="text-sm font-medium text-slate-800">
-                                {opt.name}
-                              </p>
-                              {opt.priceCents > 0 && (
-                                <p className="text-xs font-semibold text-red-600">
-                                  + {formatBRL(opt.priceCents)}
-                                </p>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {qty > 0 && (
+                            {groupSelected >= group.minSelect
+                              ? "OK"
+                              : "Obrigatório"}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-3 space-y-2">
+                        {group.options.map((opt) => {
+                          const qty = modalSelections[opt.id] ?? 0;
+                          if (isSingleRadio) {
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => toggleRadioOption(group, opt.id)}
+                                className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-[#f6f6f6] text-left gap-3"
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  {opt.imageUrl && (
+                                    <img
+                                      src={opt.imageUrl}
+                                      alt={opt.name}
+                                      className="w-[48px] h-[48px] rounded-lg object-cover shrink-0"
+                                    />
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="text-[14px] font-medium text-[#222222]">
+                                      {opt.name}
+                                    </p>
+                                    {opt.priceCents > 0 && (
+                                      <p className="text-[13px] font-semibold text-[#222222]">
+                                        + {formatBRL(opt.priceCents)}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`w-[20px] h-[20px] rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                    qty > 0
+                                      ? "border-[#E81416] bg-[#E81416] text-white"
+                                      : "border-[#7a7a7a]"
+                                  }`}
+                                >
+                                  {qty > 0 && <Check className="w-3 h-3" />}
+                                </span>
+                              </button>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={opt.id}
+                              className="flex items-center justify-between p-2 rounded-lg gap-3"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                {opt.imageUrl && (
+                                  <img
+                                    src={opt.imageUrl}
+                                    alt={opt.name}
+                                    className="w-[48px] h-[48px] rounded-lg object-cover shrink-0"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-[14px] font-medium text-[#222222]">
+                                    {opt.name}
+                                  </p>
+                                  {opt.priceCents > 0 && (
+                                    <p className="text-[13px] font-semibold text-[#222222]">
+                                      + {formatBRL(opt.priceCents)}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {qty > 0 && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateOptionQty(group, opt, -1)
+                                      }
+                                      className="w-[28px] h-[28px] rounded-full border border-[#E81416] text-[#E81416] flex items-center justify-center"
+                                    >
+                                      <Minus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <span className="text-sm font-semibold w-4 text-center">
+                                      {qty}
+                                    </span>
+                                  </>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => updateOptionQty(group, opt, -1)}
-                                  className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center hover:bg-slate-100"
+                                  onClick={() => updateOptionQty(group, opt, 1)}
+                                  className="w-[28px] h-[28px] rounded-full bg-[#E81416] text-white flex items-center justify-center hover:bg-[#c8131b]"
                                 >
-                                  <Minus className="w-3.5 h-3.5" />
+                                  <Plus className="w-4 h-4" />
                                 </button>
-                              )}
-                              {qty > 0 && (
-                                <span className="text-xs font-bold w-4 text-center">
-                                  {qty}
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => updateOptionQty(group, opt, 1)}
-                                className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-red-600 hover:bg-red-50"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                              </button>
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
 
-              {/* Notes */}
-              <div>
-                <div className="flex justify-between items-center mb-1.5">
-                  <label className="text-xs font-bold text-slate-700">
-                    Alguma observação?
+                {/* Observation Section (exact Takeat icon + 118px textarea + 0/255) */}
+                <div className="pt-2">
+                  <label className="flex items-center gap-1.5 text-[14px] font-medium text-[#222222]">
+                    <MessageSquare className="w-4 h-4 text-[#E81416]" />
+                    Quer fazer alguma observação?
                   </label>
-                  <span className="text-[11px] text-slate-400">
+                  <textarea
+                    value={modalNotes}
+                    onChange={(e) =>
+                      setModalNotes(e.target.value.slice(0, 255))
+                    }
+                    placeholder="Ex: Retirar item X"
+                    className="w-full h-[100px] mt-2 rounded-lg border border-[#c6c6c6] p-3 text-sm text-[#222222] focus:outline-none focus:border-[#E81416]"
+                  />
+                  <p className="text-right text-[12px] text-[#545454]">
                     {modalNotes.length}/255
-                  </span>
+                  </p>
                 </div>
-                <textarea
-                  value={modalNotes}
-                  onChange={(e) => setModalNotes(e.target.value.slice(0, 255))}
-                  rows={2}
-                  placeholder="Ex.: tirar cebola, molho à parte..."
-                  className="w-full rounded-xl border border-slate-200 p-3 text-sm focus:outline-none focus:border-red-500"
-                />
               </div>
             </div>
 
-            {/* Sticky Modal Footer */}
-            <div className="p-4 border-t border-slate-200 bg-white flex items-center gap-3">
-              <div className="flex items-center border border-slate-200 rounded-xl">
+            {/* Exact Takeat Sticky Footer (130x48 stepper + 48px #E81416 CTA) */}
+            <div className="shrink-0 bg-white border-t border-[#ededed] px-4 py-3 flex items-center gap-3">
+              <div className="w-[130px] h-[48px] rounded-lg border border-[#E81416] flex items-center justify-between px-2">
                 <button
                   type="button"
                   onClick={() => setModalQty((q) => Math.max(1, q - 1))}
-                  className="p-3 text-slate-600 hover:bg-slate-50"
+                  className={`p-1 ${
+                    modalQty <= 1 ? "text-[#c6c6c6]" : "text-[#E81416]"
+                  }`}
                 >
                   <Minus className="w-4 h-4" />
                 </button>
-                <span className="w-8 text-center font-bold text-sm">
+                <span className="text-[16px] font-semibold text-[#222222]">
                   {modalQty}
                 </span>
                 <button
                   type="button"
                   onClick={() => setModalQty((q) => q + 1)}
-                  className="p-3 text-slate-600 hover:bg-slate-50"
+                  className="p-1 text-[#E81416]"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -1268,7 +1323,7 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                 type="button"
                 disabled={!modalPricing.valid}
                 onClick={addToCartFromModal}
-                className="flex-1 rounded-xl bg-red-600 py-3.5 px-4 text-sm font-bold text-white hover:bg-red-700 disabled:bg-slate-300 flex items-center justify-between"
+                className="flex-1 h-[48px] rounded-lg bg-[#E81416] hover:bg-[#c8131b] disabled:bg-[#c6c6c6] text-white text-[14px] font-semibold px-4 flex items-center justify-between transition"
               >
                 <span>Adicionar</span>
                 <span>{formatBRL(modalPricing.totalCents)}</span>
@@ -1278,19 +1333,19 @@ export function StorefrontClient({ store }: { store: StoreData }) {
         </div>
       )}
 
-      {/* Checkout Modal (Payment on Delivery) */}
+      {/* Checkout Modal (Pagamento na Entrega) */}
       {showCheckout && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center sm:p-4">
           <form
             onSubmit={handleCheckoutSubmit}
-            className="bg-white w-full sm:max-w-xl h-full sm:h-auto sm:max-h-[92vh] sm:rounded-3xl overflow-hidden flex flex-col shadow-2xl"
+            className="bg-white w-full sm:max-w-xl h-full sm:h-auto sm:max-h-[92vh] sm:rounded-[24px] overflow-hidden flex flex-col shadow-2xl"
           >
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#ededed] flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900">
+                <h2 className="text-[17px] font-bold text-[#222222]">
                   Finalizar pedido
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#545454]">
                   {fulfillment === "delivery" ? "Entrega" : "Retirada"} ·
                   Pagamento na entrega
                 </p>
@@ -1298,59 +1353,48 @@ export function StorefrontClient({ store }: { store: StoreData }) {
               <button
                 type="button"
                 onClick={() => setShowCheckout(false)}
-                className="p-2 rounded-full hover:bg-slate-100 text-slate-500"
+                className="p-2 rounded-full hover:bg-[#f6f6f6]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
               {checkoutError && (
-                <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs font-semibold text-red-700">
+                <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs font-semibold text-[#E81416]">
                   {checkoutError}
                 </div>
               )}
 
-              {/* Customer Info */}
-              <div className="space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Seus dados
-                </h3>
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <input
-                    required
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Seu nome completo"
-                    className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
-                  />
-                  <input
-                    required
-                    type="tel"
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="WhatsApp com DDD (ex: 73999990000)"
-                    className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
-                  />
-                </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  required
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Seu nome completo"
+                  className="rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#E81416]"
+                />
+                <input
+                  required
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="WhatsApp com DDD"
+                  className="rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#E81416]"
+                />
               </div>
 
-              {/* Delivery Address */}
               {fulfillment === "delivery" && (
                 <div className="space-y-3">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Endereço de entrega
-                  </h3>
                   <select
                     value={deliveryZoneId}
                     onChange={(e) => setDeliveryZoneId(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:border-red-500"
+                    className="w-full rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:border-[#E81416]"
                   >
                     {store.deliveryZones.map((z) => (
                       <option key={z.id} value={z.id}>
-                        {z.neighborhood} — Taxa {formatBRL(z.feeCents)} (
-                        {z.etaMin}–{z.etaMax} min)
+                        {z.neighborhood} — Taxa {formatBRL(z.feeCents)}
                       </option>
                     ))}
                   </select>
@@ -1361,7 +1405,7 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                       value={street}
                       onChange={(e) => setStreet(e.target.value)}
                       placeholder="Rua / Avenida"
-                      className="col-span-2 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
+                      className="col-span-2 rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm"
                     />
                     <input
                       required
@@ -1369,7 +1413,7 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                       value={number}
                       onChange={(e) => setNumber(e.target.value)}
                       placeholder="Número"
-                      className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
+                      className="rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm"
                     />
                   </div>
                   <div className="grid sm:grid-cols-2 gap-3">
@@ -1377,35 +1421,34 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                       type="text"
                       value={complement}
                       onChange={(e) => setComplement(e.target.value)}
-                      placeholder="Complemento (apto, casa...)"
-                      className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
+                      placeholder="Complemento"
+                      className="rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm"
                     />
                     <input
                       type="text"
                       value={reference}
                       onChange={(e) => setReference(e.target.value)}
                       placeholder="Ponto de referência"
-                      className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
+                      className="rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm"
                     />
                   </div>
                 </div>
               )}
 
-              {/* Payment on Delivery */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase text-[#545454]">
                   Pagamento na entrega
-                </h3>
-                <div className="grid sm:grid-cols-2 gap-2.5">
+                </p>
+                <div className="grid sm:grid-cols-2 gap-2">
                   {store.paymentMethods.map((pm) => (
                     <button
                       key={pm.id}
                       type="button"
                       onClick={() => setPaymentMethodId(pm.id)}
-                      className={`p-3 rounded-xl border text-left text-xs font-bold transition flex items-center justify-between ${
+                      className={`p-3 rounded-lg border text-left text-xs font-semibold flex items-center justify-between ${
                         paymentMethodId === pm.id
-                          ? "border-red-600 bg-red-50 text-red-700"
-                          : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                          ? "border-[#E81416] bg-red-50 text-[#E81416]"
+                          : "border-[#ededed] text-[#222222]"
                       }`}
                     >
                       <span>{pm.name}</span>
@@ -1415,70 +1458,57 @@ export function StorefrontClient({ store }: { store: StoreData }) {
                     </button>
                   ))}
                 </div>
-
                 {selectedPaymentMethod?.acceptsChange && (
-                  <div className="pt-1">
-                    <label className="text-xs font-semibold text-slate-600 block mb-1">
-                      Precisa de troco para quanto? (deixe vazio se não precisar)
-                    </label>
-                    <input
-                      type="text"
-                      value={changeForInput}
-                      onChange={(e) => setChangeForInput(e.target.value)}
-                      placeholder="Ex: 100,00"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:border-red-500"
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    value={changeForInput}
+                    onChange={(e) => setChangeForInput(e.target.value)}
+                    placeholder="Troco para quanto? (ex: 100,00)"
+                    className="w-full rounded-lg border border-[#c6c6c6] px-3.5 py-2 text-sm"
+                  />
                 )}
               </div>
 
-              {/* Order Notes */}
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-                  Observações do pedido
-                </label>
-                <input
-                  type="text"
-                  value={orderNotes}
-                  onChange={(e) => setOrderNotes(e.target.value)}
-                  placeholder="Ex.: tocar interfone 102, mandar guardanapos..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-red-500"
-                />
-              </div>
+              <input
+                type="text"
+                value={orderNotes}
+                onChange={(e) => setOrderNotes(e.target.value)}
+                placeholder="Observações do pedido (opcional)"
+                className="w-full rounded-lg border border-[#c6c6c6] px-3.5 py-2.5 text-sm"
+              />
 
-              {/* Final Summary */}
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1.5 text-xs">
-                <div className="flex justify-between text-slate-600">
-                  <span>Subtotal ({totalCartItems} itens)</span>
+              <div className="rounded-xl bg-[#f6f6f6] p-4 space-y-1.5 text-xs">
+                <div className="flex justify-between text-[#545454]">
+                  <span>Subtotal</span>
                   <span>{formatBRL(subtotalCents)}</span>
                 </div>
                 {fulfillment === "delivery" && (
-                  <div className="flex justify-between text-slate-600">
+                  <div className="flex justify-between text-[#545454]">
                     <span>Taxa de entrega</span>
                     <span>{formatBRL(deliveryFeeCents)}</span>
                   </div>
                 )}
                 {discountCents > 0 && (
-                  <div className="flex justify-between text-emerald-700 font-bold">
-                    <span>Desconto ({appliedCoupon})</span>
+                  <div className="flex justify-between text-[#27a84c] font-semibold">
+                    <span>Desconto</span>
                     <span>- {formatBRL(discountCents)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-base font-extrabold text-slate-900 pt-2 border-t border-slate-200">
-                  <span>Total a pagar na entrega</span>
+                <div className="flex justify-between text-[16px] font-bold text-[#222222] pt-2 border-t border-[#ededed]">
+                  <span>Total na entrega</span>
                   <span>{formatBRL(totalCents)}</span>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 border-t border-slate-200 bg-white">
+            <div className="p-4 border-t border-[#ededed]">
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full rounded-xl bg-red-600 py-3.5 text-sm font-bold text-white hover:bg-red-700 disabled:bg-slate-400 transition"
+                className="w-full h-[48px] rounded-lg bg-[#E81416] hover:bg-[#c8131b] disabled:bg-[#c6c6c6] text-white text-sm font-semibold"
               >
                 {submitting
-                  ? "Enviando pedido para a cozinha..."
+                  ? "Enviando pedido..."
                   : `Confirmar pedido · ${formatBRL(totalCents)}`}
               </button>
             </div>
@@ -1486,159 +1516,246 @@ export function StorefrontClient({ store }: { store: StoreData }) {
         </div>
       )}
 
-      {/* Store Info Modal */}
+      {/* Store Info Bottom Sheet (Sobre / Horários / Taxas) */}
       {showInfoModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-lg rounded-3xl overflow-hidden shadow-2xl max-h-[85vh] flex flex-col">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-extrabold text-slate-900">{store.name}</h2>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white w-full sm:max-w-lg rounded-t-[24px] sm:rounded-[24px] overflow-hidden shadow-2xl max-h-[85vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-[#ededed] flex items-center justify-between">
+              <h2 className="font-bold text-[#222222]">{store.name}</h2>
               <button
                 onClick={() => setShowInfoModal(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100"
+                className="p-1.5 rounded-full hover:bg-[#f6f6f6]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 overflow-y-auto space-y-5 text-sm">
-              <p className="text-slate-600">{store.description}</p>
-              <div className="flex gap-2">
-                {store.whatsapp && (
-                  <a
-                    href={`https://wa.me/${store.whatsapp}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white hover:bg-emerald-700"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    WhatsApp
-                  </a>
-                )}
-                {store.instagram && (
-                  <a
-                    href={`https://instagram.com/${store.instagram}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-pink-600 py-2.5 text-xs font-bold text-white hover:bg-pink-700"
-                  >
-                    <Instagram className="w-4 h-4" />
-                    @{store.instagram}
-                  </a>
-                )}
-              </div>
-
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Horários de funcionamento
-                </h3>
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+            <div className="grid grid-cols-3 border-b border-[#ededed] text-xs font-semibold">
+              {(["sobre", "horarios", "taxas"] as const).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setInfoTab(t)}
+                  className={`py-3 border-b-2 ${
+                    infoTab === t
+                      ? "border-[#E81416] text-[#E81416]"
+                      : "border-transparent text-[#545454]"
+                  }`}
+                >
+                  {t === "sobre"
+                    ? "Sobre"
+                    : t === "horarios"
+                    ? "Horários"
+                    : "Taxas"}
+                </button>
+              ))}
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-sm">
+              {infoTab === "sobre" && (
+                <>
+                  <p className="text-[#545454]">{store.description}</p>
+                  <div className="flex gap-2">
+                    {store.whatsapp && (
+                      <a
+                        href={`https://wa.me/${store.whatsapp}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#27a84c] py-2.5 text-xs font-semibold text-white"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        Fale com a loja
+                      </a>
+                    )}
+                    {store.instagram && (
+                      <a
+                        href={`https://instagram.com/${store.instagram}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#E81416] py-2.5 text-xs font-semibold text-white"
+                      >
+                        <Instagram className="w-4 h-4" />
+                        Siga-nos
+                      </a>
+                    )}
+                  </div>
+                </>
+              )}
+              {infoTab === "horarios" && (
+                <div className="divide-y divide-[#ededed]">
                   {store.openingHours.map((h) => (
                     <div
                       key={h.day}
-                      className="px-3.5 py-2 flex justify-between text-xs"
+                      className="py-2.5 flex justify-between text-xs"
                     >
-                      <span className="font-semibold text-slate-700">
+                      <span className="font-semibold text-[#222222]">
                         {h.day}
                       </span>
-                      <span className="text-slate-600">
+                      <span className="text-[#545454]">
                         {h.active ? `${h.open} – ${h.close}` : "Fechado"}
                       </span>
                     </div>
                   ))}
                 </div>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Bairros e taxas de entrega
-                </h3>
-                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+              )}
+              {infoTab === "taxas" && (
+                <div className="divide-y divide-[#ededed]">
                   {store.deliveryZones.map((z) => (
                     <div
                       key={z.id}
-                      className="px-3.5 py-2 flex justify-between text-xs"
+                      className="py-2.5 flex justify-between text-xs"
                     >
-                      <span className="font-medium text-slate-700">
-                        {z.neighborhood} ({z.etaMin}–{z.etaMax} min)
+                      <span className="text-[#222222] font-medium">
+                        {z.neighborhood}
                       </span>
-                      <span className="font-bold text-slate-900">
+                      <span className="font-semibold text-[#222222]">
                         {formatBRL(z.feeCents)}
                       </span>
                     </div>
                   ))}
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* My Orders Modal */}
-      {showOrdersModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-extrabold text-slate-900">Meus pedidos</h2>
-              <button
-                onClick={() => setShowOrdersModal(false)}
-                className="p-1.5 rounded-full hover:bg-slate-100"
-              >
+      {/* Promoções Sheet */}
+      {showPromosModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-[#222222]">Promoções</h2>
+              <button onClick={() => setShowPromosModal(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 space-y-4">
-              <form onSubmit={handleLookupOrders} className="flex gap-2">
-                <input
-                  type="tel"
-                  required
-                  value={lookupPhone}
-                  onChange={(e) => setLookupPhone(e.target.value)}
-                  placeholder="Digite seu WhatsApp com DDD"
-                  className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2 text-sm focus:outline-none focus:border-red-500"
-                />
-                <button
-                  type="submit"
-                  disabled={lookupLoading}
-                  className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
-                >
-                  Buscar
-                </button>
-              </form>
+            {promoProducts.length === 0 ? (
+              <p className="text-sm text-[#545454] py-6 text-center">
+                Nenhuma promoção disponível no momento.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {promoProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => {
+                      setShowPromosModal(false);
+                      openProductModal(p);
+                    }}
+                    className="w-full p-3 rounded-xl border border-[#ededed] flex items-center justify-between text-left"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-[#222222]">
+                        {p.name}
+                      </p>
+                      <p className="text-xs text-[#E81416] font-semibold">
+                        {formatBRL(p.promoPriceCents ?? p.priceCents)}{" "}
+                        <span className="line-through text-[#7a7a7a] font-normal">
+                          {formatBRL(p.priceCents)}
+                        </span>
+                      </p>
+                    </div>
+                    <Plus className="w-4 h-4 text-[#E81416]" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
-              {lookupSearched && (
-                <div className="space-y-2 max-h-72 overflow-y-auto">
-                  {lookupOrders.length === 0 ? (
-                    <p className="text-xs text-slate-500 text-center py-6">
-                      Nenhum pedido encontrado para este telefone.
-                    </p>
-                  ) : (
-                    lookupOrders.map((o) => (
-                      <Link
-                        key={o.id}
-                        href={`/pedido/${o.code}`}
-                        className="block rounded-xl border border-slate-200 p-3 hover:border-red-300 hover:bg-red-50/30 transition"
-                      >
-                        <div className="flex justify-between items-center">
-                          <span className="font-bold text-sm text-slate-900">
-                            {o.code}
-                          </span>
-                          <span className="text-xs font-bold text-red-600">
-                            {ORDER_STATUS_LABELS[o.status] || o.status}
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-center mt-1 text-xs text-slate-500">
-                          <span>
-                            {new Date(o.createdAt).toLocaleString("pt-BR")}
-                          </span>
-                          <span className="font-bold text-slate-800">
-                            {formatBRL(o.totalCents)}
-                          </span>
-                        </div>
-                      </Link>
-                    ))
-                  )}
-                </div>
-              )}
+      {/* Desconto / Cupom Sheet */}
+      {showCouponModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-[#222222]">Cupom de desconto</h2>
+              <button onClick={() => setShowCouponModal(false)}>
+                <X className="w-5 h-5" />
+              </button>
             </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={couponInput}
+                onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                placeholder="Digite o código do cupom"
+                className="flex-1 rounded-lg border border-[#c6c6c6] px-3 py-2.5 text-sm uppercase"
+              />
+              <button
+                type="button"
+                onClick={() => applyCoupon()}
+                className="rounded-lg bg-[#E81416] px-4 py-2.5 text-sm font-semibold text-white"
+              >
+                Aplicar
+              </button>
+            </div>
+            {couponMessage && (
+              <p className="text-xs font-semibold text-[#E81416]">
+                {couponMessage}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Pedidos Sheet */}
+      {showOrdersModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-[24px] sm:rounded-[24px] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-[#222222]">Meus pedidos</h2>
+              <button onClick={() => setShowOrdersModal(false)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleLookupOrders} className="flex gap-2">
+              <input
+                type="tel"
+                required
+                value={lookupPhone}
+                onChange={(e) => setLookupPhone(e.target.value)}
+                placeholder="Digite seu WhatsApp com DDD"
+                className="flex-1 rounded-lg border border-[#c6c6c6] px-3 py-2.5 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={lookupLoading}
+                className="rounded-lg bg-[#E81416] px-4 py-2.5 text-sm font-semibold text-white"
+              >
+                Buscar
+              </button>
+            </form>
+            {lookupSearched && (
+              <div className="space-y-2 max-h-72 overflow-y-auto">
+                {lookupOrders.length === 0 ? (
+                  <p className="text-xs text-[#7a7a7a] text-center py-6">
+                    Nenhum pedido encontrado.
+                  </p>
+                ) : (
+                  lookupOrders.map((o) => (
+                    <Link
+                      key={o.id}
+                      href={`/pedido/${o.code}`}
+                      className="block rounded-xl border border-[#ededed] p-3 hover:border-[#E81416]"
+                    >
+                      <div className="flex justify-between text-sm font-semibold">
+                        <span>{o.code}</span>
+                        <span className="text-[#E81416]">
+                          {ORDER_STATUS_LABELS[o.status] || o.status}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-xs text-[#545454] mt-1">
+                        <span>
+                          {new Date(o.createdAt).toLocaleString("pt-BR")}
+                        </span>
+                        <span className="font-semibold">
+                          {formatBRL(o.totalCents)}
+                        </span>
+                      </div>
+                    </Link>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
