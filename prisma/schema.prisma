@@ -1,0 +1,312 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Store {
+  id                  String   @id @default(cuid())
+  slug                String   @unique
+  name                String
+  brandName           String
+  description         String   @default("")
+  logoUrl             String   @default("")
+  coverUrl            String   @default("")
+  primaryColor        String   @default("#dc2626")
+  whatsapp            String   @default("")
+  instagram           String   @default("")
+  city                String   @default("")
+  state               String   @default("")
+  address             String   @default("")
+  isOpen              Boolean  @default(true)
+  deliveryEnabled     Boolean  @default(true)
+  pickupEnabled       Boolean  @default(true)
+  minOrderDelivery    Int      @default(1999)
+  minOrderPickup      Int      @default(1000)
+  prepTimeMin         Int      @default(30)
+  prepTimeMax         Int      @default(50)
+  openingHoursJson    String   @default("[]")
+  takeatRestaurantId  String?
+  takeatChannelTag    String   @default("site-proprio")
+  takeatPdvChannelTag String   @default("pdv-proprio")
+  autoSendToTakeat    Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  categories       Category[]
+  products         Product[]
+  complementGroups ComplementGroup[]
+  deliveryZones    DeliveryZone[]
+  paymentMethods   PaymentMethod[]
+  coupons          Coupon[]
+  customers        Customer[]
+  orders           Order[]
+}
+
+model Category {
+  id               String   @id @default(cuid())
+  storeId          String
+  store            Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name             String
+  description      String   @default("")
+  imageUrl         String   @default("")
+  sortOrder        Int      @default(0)
+  isActive         Boolean  @default(true)
+  takeatCategoryId Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  products Product[]
+
+  @@index([storeId, sortOrder])
+}
+
+model Product {
+  id              String   @id @default(cuid())
+  storeId         String
+  store           Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  categoryId      String
+  category        Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name            String
+  description     String   @default("")
+  imageUrl        String   @default("")
+  priceCents      Int
+  promoPriceCents Int?
+  isAvailable     Boolean  @default(true)
+  isFeatured      Boolean  @default(false)
+  sortOrder       Int      @default(0)
+  takeatProductId Int?
+  externalCode    String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  complementLinks ProductComplementGroup[]
+  orderItems      OrderItem[]
+
+  @@index([storeId, categoryId])
+}
+
+model ComplementGroup {
+  id            String   @id @default(cuid())
+  storeId       String
+  store         Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name          String
+  description   String   @default("")
+  minSelect     Int      @default(0)
+  maxSelect     Int      @default(1)
+  sortOrder     Int      @default(0)
+  isActive      Boolean  @default(true)
+  takeatGroupId Int?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  options  ComplementOption[]
+  products ProductComplementGroup[]
+
+  @@index([storeId])
+}
+
+model ComplementOption {
+  id             String          @id @default(cuid())
+  groupId        String
+  group          ComplementGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  name           String
+  description    String          @default("")
+  imageUrl       String          @default("")
+  priceCents     Int             @default(0)
+  maxQuantity    Int             @default(1)
+  isAvailable    Boolean         @default(true)
+  sortOrder      Int             @default(0)
+  takeatOptionId Int?
+  externalCode   String?
+
+  @@index([groupId, sortOrder])
+}
+
+model ProductComplementGroup {
+  productId String
+  groupId   String
+  sortOrder Int             @default(0)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  group     ComplementGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([productId, groupId])
+}
+
+model DeliveryZone {
+  id           String   @id @default(cuid())
+  storeId      String
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  neighborhood String
+  city         String   @default("")
+  state        String   @default("")
+  feeCents     Int      @default(0)
+  etaMin       Int      @default(30)
+  etaMax       Int      @default(50)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orders Order[]
+
+  @@unique([storeId, neighborhood])
+}
+
+model PaymentMethod {
+  id                    String  @id @default(cuid())
+  storeId               String
+  store                 Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name                  String
+  type                  String  // CASH | CREDIT_CARD | DEBIT_CARD | PIX_ON_DELIVERY
+  acceptsChange         Boolean @default(false)
+  forDelivery           Boolean @default(true)
+  forPickup             Boolean @default(true)
+  isActive              Boolean @default(true)
+  takeatPaymentMethodId Int?
+
+  orders Order[]
+
+  @@index([storeId])
+}
+
+model Coupon {
+  id                 String    @id @default(cuid())
+  storeId            String
+  store              Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  code               String
+  type               String    // PERCENT | FIXED | FREE_DELIVERY
+  value              Int       // percent (0-100) or cents
+  minOrderCents      Int       @default(0)
+  maxUses            Int?
+  maxUsesPerCustomer Int?
+  usedCount          Int       @default(0)
+  startsAt           DateTime?
+  expiresAt          DateTime?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([storeId, code])
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String
+  email     String?
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  addresses CustomerAddress[]
+  orders    Order[]
+
+  @@unique([storeId, phone])
+}
+
+model CustomerAddress {
+  id           String   @id @default(cuid())
+  customerId   String
+  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  label        String   @default("Casa")
+  street       String
+  number       String
+  complement   String   @default("")
+  neighborhood String
+  city         String   @default("")
+  state        String   @default("")
+  zipCode      String   @default("")
+  reference    String   @default("")
+  createdAt    DateTime @default(now())
+}
+
+model Order {
+  id                 String        @id @default(cuid())
+  code               String        @unique
+  storeId            String
+  store              Store         @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  customerId         String?
+  customer           Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  channel            String        @default("SITE") // SITE | PDV | WHATSAPP
+  channelTag         String        @default("site-proprio")
+  fulfillment        String        @default("delivery") // delivery | pickup
+  status             String        @default("NEW") // NEW | PREPARING | READY | OUT_FOR_DELIVERY | DELIVERED | CANCELED
+  cancelReason       String?
+  customerName       String
+  customerPhone      String
+  addressJson        String?
+  deliveryZoneId     String?
+  deliveryZone       DeliveryZone? @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
+  subtotalCents      Int
+  deliveryFeeCents   Int           @default(0)
+  additionalFeeCents Int           @default(0)
+  discountCents      Int           @default(0)
+  totalCents         Int
+  couponCode         String?
+  notes              String        @default("")
+  paymentMethodId    String?
+  paymentMethod      PaymentMethod? @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  paymentMethodName  String
+  paymentType        String
+  prepaid            Boolean       @default(false)
+  changeForCents     Int?
+  idempotencyKey     String        @unique
+  takeatSyncStatus   String        @default("PENDING") // PENDING | SYNCED | MOCK_SYNCED | ERROR | SKIPPED
+  takeatOrderId      String?
+  takeatPayloadJson  String?
+  takeatResponseJson String?
+  takeatError        String?
+  takeatSyncedAt     DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  items        OrderItem[]
+  statusEvents OrderStatusEvent[]
+
+  @@index([storeId, createdAt])
+  @@index([storeId, status])
+}
+
+model OrderItem {
+  id              String   @id @default(cuid())
+  orderId         String
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId       String?
+  product         Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  name            String
+  takeatProductId Int?
+  externalCode    String?
+  quantity        Int
+  unitPriceCents  Int
+  totalPriceCents Int
+  notes           String   @default("")
+  complementsJson String   @default("[]")
+
+  @@index([orderId])
+}
+
+model OrderStatusEvent {
+  id         String   @id @default(cuid())
+  orderId    String
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus String?
+  toStatus   String
+  source     String   @default("SYSTEM") // SITE | PDV | ADMIN | TAKEAT_WEBHOOK | SYSTEM
+  note       String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model TakeatTokenCache {
+  id           String   @id @default("default")
+  accessToken  String
+  refreshToken String?
+  expiresAt    DateTime
+  updatedAt    DateTime @updatedAt
+}
